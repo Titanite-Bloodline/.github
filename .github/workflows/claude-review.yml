@@ -1,0 +1,61 @@
+# Claude reviews each pull request once, when it opens or leaves draft. Every Titanite repo calls
+# this file from its own .github/workflows/claude-review.yml, so a change here reaches all of them.
+# It reads the diff, may open other files in the PR's checkout through two read-only tools, and posts
+# one review with notes on the changed lines. It never approves, requests changes, pushes or merges.
+# Paid from Ben's monthly API credit through each repo's ANTHROPIC_API_KEY secret.
+# Issues: https://github.com/CaptainBHH/dev-estate/issues/9 and /46
+name: Claude review
+
+on:
+  workflow_call:
+    secrets:
+      ANTHROPIC_API_KEY:
+        required: true
+
+jobs:
+  review:
+    # Drafts wait until they're marked ready; bots and forks never trigger a paid run.
+    if: >-
+      github.event.pull_request.draft == false &&
+      github.event.pull_request.user.type != 'Bot' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Check out the pull request
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: code
+          persist-credentials: false
+
+      - name: Fetch the reviewer
+        uses: actions/checkout@v4
+        with:
+          repository: Titanite-Bloodline/.github
+          ref: main
+          path: reviewer
+          sparse-checkout: review
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install the Anthropic SDK
+        working-directory: reviewer/review
+        run: npm ci --no-audit --no-fund
+
+      - name: Review the pull request
+        working-directory: code
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          TITLE: ${{ github.event.pull_request.title }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node ../reviewer/review/claude-review.mjs
